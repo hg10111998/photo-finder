@@ -1,0 +1,8 @@
+{
+  "name": "photo-finder",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./public", "binding": "ASSETS" },
+  "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "photo-finder" }],
+  "d1_databases": [{ "binding": "DB", "database_name": "photo-finder-db", "database_id": "87ed63e1-d5bf-4a42-9e92-ebcce1680d8d" }]
+}
