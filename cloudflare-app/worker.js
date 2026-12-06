@@ -10,6 +10,13 @@ export function bestGroup(face, groups, used) {
   }
   return match;
 }
+async function digest(bytes) {
+  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), b => b.toString(16).padStart(2, '0')).join('');
+}
+function sameBytes(a, b) {
+  const x=new Uint8Array(a), y=new Uint8Array(b);
+  return x.length === y.length && x.every((v,i)=>v===y[i]);
+}
 function descriptor(value) { return Array.isArray(value) && value.length === 128 && value.every(x => typeof x === 'number' && Number.isFinite(x) && Math.abs(x) <= 10); }
 async function route(request, env, owner, url) {
   const path = url.pathname;
@@ -25,12 +32,34 @@ async function route(request, env, owner, url) {
     // A separate crop is supplied per face so each new group has its own thumbnail.
     const thumbs = form.getAll('thumbnails');
     if (thumbs.length !== faces.length || thumbs.some(t => !(t instanceof File) || t.type !== 'image/jpeg' || t.size > 1024*1024)) return json({error:'Invalid face thumbnails.'},400);
+    const bytes=await photo.arrayBuffer(), hash=await digest(bytes);
+    // Previously uploaded photos may predate the hash index; inspect them as well.
+    const candidates=(await env.DB.prepare(`SELECT p.id,p.object_key,h.digest FROM photos p LEFT JOIN photo_hashes h ON h.photo_id=p.id WHERE p.owner=? AND (h.digest=? OR h.digest IS NULL)`).bind(owner,hash).all()).results;
+    const duplicates=[];
+    for (const candidate of candidates) {
+      const original=await env.PHOTOS.get(candidate.object_key);
+      if (!original) throw new Error('Existing photo is missing; cannot verify duplicates safely.');
+      const oldBytes=await original.arrayBuffer();
+      if ((candidate.digest || await digest(oldBytes)) === hash && sameBytes(bytes,oldBytes)) duplicates.push(candidate);
+    }
+    const duplicateLinks=[];
+    for (const old of duplicates) {
+      const rows=(await env.DB.prepare('SELECT group_id FROM group_photos WHERE photo_id=?').bind(old.id).all()).results;
+      duplicateLinks.push(...rows.map(row=>({group:row.group_id,photo:old.id})));
+    }
     const id=crypto.randomUUID(), key=`photos/${id}`, name=photo.name.slice(0,200);
     const groups=(await env.DB.prepare('SELECT id, descriptor FROM face_groups WHERE owner=?').bind(owner).all()).results;
     const writes=[], groupIds=new Set();
     try {
       await env.PHOTOS.put(key, photo.stream(), {httpMetadata:{contentType:photo.type}}); writes.push(key);
-      const statements=[env.DB.prepare('INSERT INTO photos(id,owner,object_key,name,content_type) VALUES(?,?,?,?,?)').bind(id,owner,key,name,photo.type)];
+      const statements=[];
+      for(const old of duplicates) {
+        statements.push(env.DB.prepare('DELETE FROM group_photos WHERE photo_id=?').bind(old.id));
+        statements.push(env.DB.prepare('DELETE FROM photo_hashes WHERE photo_id=?').bind(old.id));
+        statements.push(env.DB.prepare('DELETE FROM photos WHERE id=? AND owner=?').bind(old.id,owner));
+      }
+      statements.push(env.DB.prepare('INSERT INTO photos(id,owner,object_key,name,content_type) VALUES(?,?,?,?,?)').bind(id,owner,key,name,photo.type));
+      statements.push(env.DB.prepare('INSERT INTO photo_hashes(photo_id,digest) VALUES(?,?)').bind(id,hash));
       for (let i=0;i<faces.length;i++) {
         let group=bestGroup(faces[i], groups, groupIds);
         if(!group) {
@@ -42,7 +71,11 @@ async function route(request, env, owner, url) {
         if(!groupIds.has(group.id)){ const groupKey=`groups/${group.id}/${id}`; await env.PHOTOS.put(groupKey, photo.stream(), {httpMetadata:{contentType:photo.type}}); writes.push(groupKey); groupIds.add(group.id); statements.push(env.DB.prepare('INSERT INTO group_photos(group_id,photo_id) VALUES(?,?)').bind(group.id,id)); }
       }
       await env.DB.batch(statements);
-      return json({id,groups:groupIds.size});
+      // Deletions happen only after the replacement and new links commit.
+      const cleanup=[...duplicates.map(old=>old.object_key), ...duplicateLinks.map(link=>`groups/${link.group}/${link.photo}`)];
+      const removed=await Promise.allSettled(cleanup.map(k=>env.PHOTOS.delete(k)));
+      if(removed.some(result=>result.status==='rejected')) console.error('Could not remove some old R2 objects after replacement');
+      return json({id,groups:groupIds.size,replaced:duplicates.length,cleanupWarning:removed.some(result=>result.status==='rejected')});
     } catch(error) { await Promise.allSettled(writes.map(k=>env.PHOTOS.delete(k))); throw error; }
   }
   if(path === '/api/search' && request.method === 'POST') {
