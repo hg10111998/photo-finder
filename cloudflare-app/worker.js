@@ -1,8 +1,9 @@
-const threshold = 0.45;
+const GROUP_THRESHOLD = 0.45;
+export const SEARCH_THRESHOLD = 0.6;
 const json = (value, status=200) => Response.json(value, {status, headers:{'Cache-Control':'no-store'}});
 export function distance(a,b) { return Math.sqrt(a.reduce((sum,x,i)=>sum+(x-b[i])**2,0)); }
 export function bestGroup(face, groups, used) {
-  let match = null, best = threshold;
+  let match = null, best = GROUP_THRESHOLD;
   for (const candidate of groups) {
     if (used.has(candidate.id)) continue;
     const d = distance(face, JSON.parse(candidate.descriptor));
@@ -82,7 +83,7 @@ async function route(request, env, owner, url) {
     let body; try { body=await request.json(); } catch { return json({error:'Invalid request.'},400); }
     if(!descriptor(body.face)) return json({error:'Invalid face data.'},400);
     const groups=(await env.DB.prepare('SELECT id, descriptor FROM face_groups WHERE owner=?').bind(owner).all()).results;
-    const matches=groups.filter(g=>distance(body.face,JSON.parse(g.descriptor))<threshold);
+    const matches=groups.filter(g=>distance(body.face,JSON.parse(g.descriptor))<SEARCH_THRESHOLD);
     const photos=new Map();
     for(const group of matches) {
       const rows=(await env.DB.prepare('SELECT p.id,p.name FROM photos p JOIN group_photos gp ON p.id=gp.photo_id WHERE gp.group_id=? AND p.owner=? ORDER BY p.created_at DESC').bind(group.id,owner).all()).results;

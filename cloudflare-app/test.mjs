@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import worker, {distance, bestGroup} from './worker.js';
+import worker, {distance, bestGroup, SEARCH_THRESHOLD} from './worker.js';
 
 test('face distance compares all descriptor dimensions',()=>{
   assert.equal(distance([0,0,0],[0,3,4]),5);
@@ -48,4 +48,9 @@ test('a two-face upload is returned in full for both searches', async()=>{
     const photo=await worker.fetch(new Request(`https://example.com/api/photo/${id2}`),env);
     assert.equal(await photo.text(),'complete image');
   }
+});
+
+test('search tolerance uses the face-api.js default without loosening group assignment',()=>{
+  assert.equal(SEARCH_THRESHOLD, 0.6);
+  assert.equal(bestGroup([0,0],[{id:'a',descriptor:JSON.stringify([0.5,0])}],new Set()),null);
 });
