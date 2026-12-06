@@ -2,7 +2,7 @@ const $ = id => document.getElementById(id);
 const MODEL_URL = 'https://cdn.jsdelivr.net/gh/justadudewhohacks/face-api.js@0.22.2/weights';
 let models, selected=[], selfie=null, stream=null, previewUrl=null, matches=[];
 const selectedResults = new Set();
-function updateSelection(){ $('clear-selected').disabled = selectedResults.size === 0; }
+function updateSelection(){ $('clear-selected').disabled = selectedResults.size === 0; $('download-selected').disabled = selectedResults.size === 0; }
 function loadModels(){return models ||= Promise.all([faceapi.nets.ssdMobilenetv1.loadFromUri(MODEL_URL),faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL)]);}
 async function api(path,options){const response=await fetch(path,options);if(!response.ok){let message='Request failed';try{message=(await response.json()).error || message;}catch{}throw Error(message);}return response.json();}
 async function refresh(){const data=await api('/api/status');$('count').textContent=data.count;$('account').textContent='SHARED LIBRARY';}
@@ -16,11 +16,31 @@ $('upload').addEventListener('click',async()=>{if(!selected.length){$('upload-st
 $('camera').addEventListener('click',async()=>{try{stop();stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'}});$('video').srcObject=stream;$('video').hidden=false;$('preview').hidden=true;$('selfie-placeholder').hidden=true;$('capture').hidden=false;}catch{$('search-status').textContent='Camera unavailable. Allow camera access or upload a selfie.';}});
 $('capture').addEventListener('click',()=>{let v=$('video'),c=$('canvas');if(!v.videoWidth)return;c.width=v.videoWidth;c.height=v.videoHeight;c.getContext('2d').drawImage(v,0,0);c.toBlob(b=>{if(b)setSelfie(new File([b],'selfie.jpg',{type:'image/jpeg'}));},'image/jpeg',.9);});
 $('selfie').addEventListener('change',e=>{if(e.target.files[0])setSelfie(e.target.files[0]);});
-$('search').addEventListener('click',async()=>{if(!selfie)return;$('search').disabled=true;$('search-status').textContent='Finding your photos…';try{const found=await detect(await image(selfie));if(found.length!==1)throw Error('Use a clear selfie with exactly one face.');const data=await api('/api/search',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({face:Array.from(found[0].descriptor)})});matches=data.photos;selectedResults.clear();updateSelection();$('download-all').hidden=!matches.length;const gallery=$('gallery');gallery.replaceChildren();for(const p of data.photos){const card=document.createElement('article'),img=document.createElement('img'),row=document.createElement('div'),name=document.createElement('span'),link=document.createElement('a'),selectLabel=document.createElement('label'),checkbox=document.createElement('input');card.dataset.photoId=p.id;checkbox.type='checkbox';checkbox.setAttribute('aria-label',`Select ${p.name}`);checkbox.addEventListener('change',()=>{if(checkbox.checked)selectedResults.add(p.id);else selectedResults.delete(p.id);updateSelection();});selectLabel.className='select-photo';selectLabel.append(checkbox,document.createTextNode(' Select'));img.src=`/api/photo/${p.id}`;img.alt=p.name;name.textContent=p.name;link.href=`/api/photo/${p.id}?download=1`;link.textContent='Download ↓';row.append(name,link);card.append(img,selectLabel,row);gallery.append(card);}$('result-count').textContent=data.photos.length?`${data.photos.length} photo(s) found.`:'No matches found. Try a clearer selfie.';$('results').hidden=false;$('search-status').textContent='Search complete.';$('results').scrollIntoView({behavior:'smooth'});}catch(e){$('search-status').textContent=e.message;}finally{$('search').disabled=false;}});
+$('search').addEventListener('click',async()=>{if(!selfie)return;$('search').disabled=true;$('search-status').textContent='Finding your photos…';try{const found=await detect(await image(selfie));if(found.length!==1)throw Error('Use a clear selfie with exactly one face.');const data=await api('/api/search',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({face:Array.from(found[0].descriptor)})});matches=data.photos;selectedResults.clear();updateSelection();$('download-all').hidden=!matches.length;const gallery=$('gallery');gallery.replaceChildren();for(const p of data.photos){const card=document.createElement('article'),img=document.createElement('img'),row=document.createElement('div'),name=document.createElement('span'),link=document.createElement('a'),selectLabel=document.createElement('label'),checkbox=document.createElement('input'),previewButton=document.createElement('button');card.dataset.photoId=p.id;checkbox.type='checkbox';checkbox.setAttribute('aria-label',`Select ${p.name}`);checkbox.addEventListener('change',()=>{if(checkbox.checked)selectedResults.add(p.id);else selectedResults.delete(p.id);updateSelection();});selectLabel.className='select-photo';selectLabel.append(checkbox,document.createTextNode(' Select'));img.src=`/api/photo/${p.id}`;img.alt=p.name;previewButton.type='button';previewButton.className='preview-button';previewButton.setAttribute('aria-label',`Preview ${p.name}`);previewButton.textContent='⌕';previewButton.addEventListener('click',()=>{const dialog=$('image-dialog');$('dialog-image').src=`/api/photo/${p.id}`;$('dialog-image').alt=p.name;dialog.showModal();});name.textContent=p.name;link.href=`/api/photo/${p.id}?download=1`;link.textContent='Download ↓';row.append(name,link);card.append(img,previewButton,selectLabel,row);gallery.append(card);}$('result-count').textContent=data.photos.length?`${data.photos.length} photo(s) found.`:'No matches found. Try a clearer selfie.';$('results').hidden=false;$('search-status').textContent='Search complete.';$('results').scrollIntoView({behavior:'smooth'});}catch(e){$('search-status').textContent=e.message;}finally{$('search').disabled=false;}});
 window.addEventListener('pagehide',stop);
 refresh().catch(e=>{$('upload-status').textContent=e.message;$('upload').disabled=true;});
 
-$('download-all').addEventListener('click',async()=>{const button=$('download-all');button.disabled=true;try{const zip=new JSZip();for(let i=0;i<matches.length;i++){button.textContent=`Preparing ${i+1}/${matches.length}…`;const res=await fetch(`/api/photo/${matches[i].id}`);if(!res.ok)throw Error('Could not download a photo.');const type=res.headers.get('Content-Type'),ext=type==='image/png'?'png':type==='image/webp'?'webp':'jpg';zip.file(`photo-${matches[i].id}.${ext}`,await res.blob());}const url=URL.createObjectURL(await zip.generateAsync({type:'blob'}));const a=document.createElement('a');a.href=url;a.download='my-photos.zip';a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);}catch(e){$('result-count').textContent=e.message;}finally{button.textContent='Download all ↓';button.disabled=false;}});
+async function downloadPhotos(photos, button){
+  if(!photos.length)return;
+  const original=button.textContent;button.disabled=true;
+  try{
+    const zip=new JSZip();
+    for(let i=0;i<photos.length;i++){
+      button.textContent=`Preparing ${i+1}/${photos.length}…`;
+      const res=await fetch(`/api/photo/${photos[i].id}`);
+      if(!res.ok)throw Error('Could not download a photo.');
+      const type=res.headers.get('Content-Type'),ext=type==='image/png'?'png':type==='image/webp'?'webp':'jpg';
+      zip.file(`photo-${photos[i].id}.${ext}`,await res.blob());
+    }
+    const url=URL.createObjectURL(await zip.generateAsync({type:'blob'}));
+    const a=document.createElement('a');a.href=url;a.download='my-photos.zip';a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);
+  }catch(e){$('result-count').textContent=e.message;}
+  finally{button.textContent=original;button.disabled=false;updateSelection();}
+}
+$('download-all').addEventListener('click',()=>downloadPhotos(matches,$('download-all')));
+$('download-selected').addEventListener('click',()=>downloadPhotos(matches.filter(photo=>selectedResults.has(photo.id)),$('download-selected')));
+$('close-preview').addEventListener('click',()=>$('image-dialog').close());
+$('image-dialog').addEventListener('close',()=>{ $('dialog-image').removeAttribute('src'); });
 
 $('clear-selected').addEventListener('click',()=>{
   matches=matches.filter(photo=>!selectedResults.has(photo.id));
