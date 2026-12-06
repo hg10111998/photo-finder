@@ -1,6 +1,15 @@
 const threshold = 0.45;
 const json = (value, status=200) => Response.json(value, {status, headers:{'Cache-Control':'no-store'}});
 export function distance(a,b) { return Math.sqrt(a.reduce((sum,x,i)=>sum+(x-b[i])**2,0)); }
+export function bestGroup(face, groups, used) {
+  let match = null, best = threshold;
+  for (const candidate of groups) {
+    if (used.has(candidate.id)) continue;
+    const d = distance(face, JSON.parse(candidate.descriptor));
+    if (d < best) { best = d; match = candidate; }
+  }
+  return match;
+}
 function descriptor(value) { return Array.isArray(value) && value.length === 128 && value.every(x => typeof x === 'number' && Number.isFinite(x) && Math.abs(x) <= 10); }
 async function route(request, env, owner, url) {
   const path = url.pathname;
@@ -23,8 +32,7 @@ async function route(request, env, owner, url) {
       await env.PHOTOS.put(key, photo.stream(), {httpMetadata:{contentType:photo.type}}); writes.push(key);
       const statements=[env.DB.prepare('INSERT INTO photos(id,owner,object_key,name,content_type) VALUES(?,?,?,?,?)').bind(id,owner,key,name,photo.type)];
       for (let i=0;i<faces.length;i++) {
-        let group=null, best=threshold;
-        for (const candidate of groups) { const d=distance(faces[i],JSON.parse(candidate.descriptor)); if(d<best){best=d;group=candidate;} }
+        let group=bestGroup(faces[i], groups, groupIds);
         if(!group) {
           const gid=crypto.randomUUID(), thumbKey=`groups/${gid}/thumbnail.jpg`;
           await env.PHOTOS.put(thumbKey, thumbs[i].stream(), {httpMetadata:{contentType:'image/jpeg'}}); writes.push(thumbKey);
