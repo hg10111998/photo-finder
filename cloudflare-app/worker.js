@@ -29,7 +29,7 @@ async function route(request, env, owner, url) {
     const form = await request.formData();
     const photo = form.get('photo');
     let faces; try { faces = JSON.parse(form.get('faces')); } catch { return json({error:'Invalid face data.'},400); }
-    if (!(photo instanceof File) || !['image/jpeg','image/png','image/webp'].includes(photo.type) || photo.size > 10*1024*1024 || !photo.size || !Array.isArray(faces) || !faces.length || faces.length > 20 || !faces.every(descriptor)) return json({error:'Choose an image under 10 MB with at least one detected face.'},400);
+    if (!(photo instanceof File) || !['image/jpeg','image/png','image/webp'].includes(photo.type) || photo.size > 30*1024*1024 || !photo.size || !Array.isArray(faces) || !faces.length || faces.length > 20 || !faces.every(descriptor)) return json({error:'Choose an image under 30 MB with at least one detected face.'},400);
     // A separate crop is supplied per face so each new group has its own thumbnail.
     const thumbs = form.getAll('thumbnails');
     if (thumbs.length !== faces.length || thumbs.some(t => !(t instanceof File) || t.type !== 'image/jpeg' || t.size > 1024*1024)) return json({error:'Invalid face thumbnails.'},400);
